@@ -1,156 +1,68 @@
+# Agent sandbox for gigkit.
+# Started from the course Dockerfile (LaunchCodeAgenticEngineer/module_1/Dockerfile) and cut
+# down to what this project needs. The entrypoint, settings.json and statusline.sh in docker/
+# are unchanged copies from the course repo; they restore and save the Claude login through
+# the claude-auth volume.
+#
+#   docker build -t gigkit-agentic:module4 .
+#   docker run -it --rm -v "${PWD}:/workspace" -v "claude-auth:/claude-auth" gigkit-agentic:module4
+
+# --- general course setup -------------------------------------------------------------
 FROM python:3.12-slim
 
 WORKDIR /workspace
 
-# --- Environment variables ---
-# Prevent .pyc files and enable unbuffered output for cleaner container logs
-ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PIP_NO_CACHE_DIR=1 \
-    # HuggingFace / Sentence Transformers cache inside the workspace so it
-    # persists across container runs when /workspace is bind-mounted.
-    # These dirs are created below; if /workspace is bind-mounted the host
-    # directory will shadow them, but HF will re-create subdirs as needed.
-    HF_HOME=/workspace/.cache/huggingface \
-    SENTENCE_TRANSFORMERS_HOME=/workspace/.cache/sentence-transformers
-
-# --- OS packages ---
-# Core tools (curl, git, etc.) plus Module 4.2 diagnostics/build dependencies:
-#   build-essential / python3-dev  — compile Python packages with C extensions
-#   sqlite3                        — inspect SQLite DBs used by storage MCP server
-#   jq                             — parse/pretty-print JSON from MCP responses
-#   unzip / less / tree            — general file inspection
-#   iproute2 / net-tools / lsof    — inspect listening ports and network state
-#   dnsutils                       — DNS lookup inside the container
-#   make                           — run Makefiles in lesson starter kits
-RUN apt-get update && apt-get install -y \
+# git: the agent commits on its own branch / worktree. nodejs + npm: Claude Code runtime.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
     curl \
     git \
     bash \
-    ca-certificates \
     nano \
     procps \
     nodejs \
     npm \
-    gettext-base \
-    build-essential \
-    python3-dev \
-    sqlite3 \
-    jq \
-    unzip \
-    less \
-    tree \
-    iproute2 \
-    net-tools \
-    lsof \
-    dnsutils \
-    make \
     && rm -rf /var/lib/apt/lists/*
 
-# --- Python packages ---
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
-# Verify critical Module 4.2 imports so the build fails fast on a bad package
-# rather than surprising students at runtime.
-RUN python3 -c "\
-import fastmcp; \
-import mcp; \
-import aiosqlite; \
-import chromadb; \
-import sentence_transformers; \
-import sklearn; \
-import pydantic; \
-import httpx; \
-import rank_bm25; \
-print('All Module 4.2 imports OK')"
-
-# --- Node/npm agent tooling ---
-# Claude Code is the primary agent harness for this course.
 RUN npm install -g @anthropic-ai/claude-code
 
-# OpenCode is supported as an alternative harness.
-RUN npm install -g opencode-ai
+RUN mkdir -p /root/.claude
+COPY docker/settings.json /root/.claude/settings.json
+COPY docker/statusline.sh /root/.claude/statusline.sh
+COPY docker/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /root/.claude/statusline.sh /usr/local/bin/docker-entrypoint.sh
 
-# MCP servers for Slack and Gmail integrations.
-RUN npm install -g @modelcontextprotocol/server-slack
-RUN npm install -g @gongrzhe/server-gmail-autoauth-mcp
-
-# Verify Node tooling versions (non-fatal for version flags, fatal for missing binaries).
-RUN node --version && \
-    npm --version && \
-    (claude --version 2>/dev/null || claude version 2>/dev/null || echo "claude installed (no --version flag)") && \
-    (opencode --version 2>/dev/null || opencode version 2>/dev/null || echo "opencode installed (no --version flag)")
-
-# --- ngrok ---
-RUN curl -sSL https://ngrok-agent.s3.amazonaws.com/ngrok.asc \
-    | tee /etc/apt/trusted.gpg.d/ngrok.asc >/dev/null \
-    && echo "deb https://ngrok-agent.s3.amazonaws.com buster main" \
-    | tee /etc/apt/sources.list.d/ngrok.list \
-    && apt-get update && apt-get install -y ngrok \
+# --- gigkit-specific -------------------------------------------------------------------
+# gigkit itself is standard-library Python 3.12: no runtime packages to install.
+# Dropped from the course image: the AI/web requirements.txt (anthropic, streamlit, pandas,
+# google-*, slack_sdk, flask ...), OpenCode and ngrok. gigkit uses none of them, and ngrok
+# would let the agent open a public tunnel out of the sandbox.
+#
+# Dev tools the agent needs to check its own work:
+#   ruff      lint + format check (planned CI step)
+#   coverage  test coverage of the unittest suite
+#   zip/unzip inspect the buyer zips that "gigkit deliver" builds
+RUN pip install --no-cache-dir ruff==0.8.4 coverage==7.6.10
+RUN apt-get update && apt-get install -y --no-install-recommends zip unzip \
     && rm -rf /var/lib/apt/lists/*
 
-# --- Claude Code configuration ---
-RUN mkdir -p /root/.claude/skills
-COPY skills/ /root/.claude/skills/
+# Order workspaces created inside the sandbox stay in /tmp (gone when the container exits),
+# never in a real ~/Documents/gigs.
+ENV GIGKIT_HOME=/tmp/gigs \
+    PYTHONDONTWRITEBYTECODE=1
 
-RUN mkdir -p /root/.claude/agents
-COPY agents/ /root/.claude/agents/
+RUN echo 'export PS1="gigkit-sandbox:\\w# "' >> /root/.bashrc && \
+    echo 'alias python="python3"' >> /root/.bashrc
 
-# --- Module 4 workspace content ---
-# Copy source files into the image so the environment works without a bind-mount.
-# When /workspace is bind-mounted at runtime these are shadowed by the host files,
-# which is fine — the host copy wins and students edit it directly.
-COPY mcp-servers/ /workspace/mcp-servers/
-COPY scripts/ /workspace/scripts/
-COPY docs/ /workspace/docs/
-COPY eval/ /workspace/eval/
-COPY schemas/ /workspace/schemas/
-COPY examples/ /workspace/examples/
-COPY example-task-app/ /workspace/example-task-app/
-COPY CLAUDE.md /workspace/CLAUDE.md
-
-# --- Workspace directory structure for Module 4 ---
-# /workspace itself is typically bind-mounted, so these dirs may be shadowed
-# at runtime. Creating them here ensures they exist in the image-only case
-# and documents the expected layout for the lesson.
-#
-# .agents / .skills  — per-role governance scope files (eval/test_policy.py reads these)
-# docs/adr           — Architecture Decision Records checked by eval tests
-# logs               — runtime audit logs from storage/retrieval MCP servers
-# .memory/reference  — persistent agent memory mount point
-# Note: when running subagents via scripts/run-agent.sh the default image tag
-#       is launchcode-agentic:module4 (set AGENT_IMAGE to override).
-RUN mkdir -p \
-    /workspace/mcp-servers/storage \
-    /workspace/mcp-servers/retrieval \
-    /workspace/.agents \
-    /workspace/.skills \
-    /workspace/.memory/reference \
-    /workspace/.cache/huggingface \
-    /workspace/.cache/sentence-transformers \
-    /workspace/docs/adr \
-    /workspace/eval \
-    /workspace/scripts \
-    /workspace/schemas \
-    /workspace/examples \
-    /workspace/logs \
-    /workspace/tests
-
-# --- Entrypoint ---
-COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh
-
-# --- Shell quality-of-life for learners ---
-RUN echo 'export PS1="ai-course:\w# "' >> /root/.bashrc && \
-    echo 'alias ll="ls -alF"' >> /root/.bashrc && \
-    echo 'alias la="ls -A"' >> /root/.bashrc && \
-    echo 'alias l="ls -CF"' >> /root/.bashrc && \
-    echo 'alias python="python3"' >> /root/.bashrc && \
-    echo 'alias py="python3"' >> /root/.bashrc && \
-    echo 'alias pip="pip3"' >> /root/.bashrc && \
-    echo 'alias ports="lsof -i -P -n"' >> /root/.bashrc && \
-    echo 'alias mcp-servers="find /workspace/mcp-servers -maxdepth 3 -type f | sort"' >> /root/.bashrc
+# --- Module 3 + 4 harness: storage/retrieval MCP servers, eval and policy tests --------
+# Merged from docker/Dockerfile.m3 and the Module 4 sandbox repo's requirements. The course's
+# Slack, Gmail, web-app and ngrok packages are left out: no gigkit role may use them.
+RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
+ && pip install --no-cache-dir fastmcp mcp sqlite-vec sentence-transformers uvicorn starlette \
+    pytest==8.3.4 pyyaml==6.0.2
+ENV HF_HOME=/opt/hf
+RUN python3 -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('all-MiniLM-L6-v2')"
+ENV HF_HUB_OFFLINE=1
 
 ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["/bin/bash"]

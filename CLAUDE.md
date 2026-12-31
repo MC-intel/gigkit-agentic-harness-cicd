@@ -1,114 +1,35 @@
-# CLAUDE.md
+# gigkit: instructions for coding agents
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+gigkit turns a freelance order into a tested, checked, packaged delivery. See README.md.
+Tests: `python3 -m unittest discover -s tests`, and each template's own tests inside its
+`files/` folder.
 
-## Overview
+## Memory
+At the start of every session:
+1. Read .memory/SCOPE.md. If it does not name this repository, stop and say so.
+2. Read .memory/project/MEMORY_INDEX.md, then the entries relevant to the task.
+3. Read every file in .memory/knowledge/ before changing anything under gigkit/templates/.
+4. Open .memory/reference/ only when .memory/reference/INDEX.md lists something relevant.
 
-This is a Docker-based development environment for LaunchCode's **Agentic Programming** course, Module 4.
+If memory and the code disagree about what exists, the code is right. If memory and an older
+document disagree about a decision, the newer decision entry wins; say that you saw the conflict.
 
-## Docker Commands
+## Expired memory
+This applies to project decision entries (.memory/project/decisions/) only. Files in
+.memory/knowledge/ have no review date, never expire and are always binding.
+Before using a decision entry, compare its `Review by` date with today's date. If the date has passed,
+or there is no date (an event such as "after three reviews" is not enough), the entry is expired:
+- do not apply it, in code, in advice or in a draft for a buyer;
+- use the current source in the repository instead (for prices: gigkit/packages.json);
+- name the entry, say why it is expired, and ask the owner to renew or retire it.
+`bin/memory-check` lists expired entries and runs at session start; it does not replace this check.
+Every new entry needs a calendar date on its `Review by` line.
 
-Build the image:
-```bash
-docker build -t agentic_engineer_4 .
-```
-
-Force a clean rebuild:
-```bash
-docker build --no-cache -t agentic_engineer_4 .
-```
-
-Run with a local workspace mounted (recommended):
-```bash
-docker run -it --rm -p 8501:8501 -p 8502:8502 \
-  -e SLACK_BOT_TOKEN=your-token \
-  -e SLACK_TEAM_ID=your-team-id \
-  -v "$PWD":/workspace \
-  agentic_engineer_4
-```
-
-Pull and run the pre-built image from DockerHub:
-```bash
-docker run -it --rm -p 8501:8501 -v "$PWD":/workspace heatonresearch/agentic_engineer_4:latest
-```
-
-## MCP Servers
-
-Two MCP servers are pre-installed and configured in `/root/.claude/settings.json`:
-
-### Slack
-- Package: `@modelcontextprotocol/server-slack`
-- Requires env vars: `SLACK_BOT_TOKEN`, `SLACK_TEAM_ID`
-- Allows Claude Code prompts to read channels, post messages, and interact with Slack workspaces.
-
-### Gmail
-- Package: `@gongrzhe/server-gmail-autoauth-mcp`
-- OAuth credentials stored in `/root/.gmail-mcp/` (persist this directory across container runs if needed)
-- Allows Claude Code prompts to read, search, and send Gmail messages.
-
-## Skills
-
-Pre-configured skills (invoked with `/skill-name` in Claude Code):
-
-| Skill | Description |
-|---|---|
-| `/send-slack-message` | Send a message to a Slack channel |
-| `/check-gmail` | Summarize recent unread Gmail messages |
-| `/send-email` | Draft and send an email via Gmail |
-| `/summarize-session` | Bullet-point summary of the current session |
-| `/rebuild-and-deploy` | Rebuild the Docker image and push it to DockerHub |
-
-Skills are defined in `settings.json` which is copied to `/root/.claude/settings.json` during image build.
-
-## Agents
-
-Pre-configured sub-agents available inside Claude Code sessions. Agents are autonomous specialists that Claude Code can invoke automatically or that you can request explicitly.
-
-| Agent | Description |
-|---|---|
-| `code-reviewer` | Reviews recent git changes for quality, security, and maintainability |
-| `email-summarize` | Checks new Gmail messages and posts sender + 2-line summary to #test Slack channel |
-
-Agents are defined as Markdown files with YAML frontmatter in `/root/.claude/agents/` inside the container. Source files live in the `agents/` directory of this repo and are copied in at build time.
-
-**Running an agent:**
-
-Ask Claude Code to use the agent explicitly:
-```
-Review my recent changes using the code-reviewer agent.
-```
-
-Or Claude Code may invoke it automatically when the task matches the agent's description.
-
-## Running Streamlit Apps
-
-From inside the container:
-```bash
-streamlit run app.py
-```
-
-Access at `http://localhost:8501`.
-
-## Key Dependencies (requirements.txt)
-
-- `anthropic` — Claude API client
-- `streamlit` — web UI framework
-- `python-dotenv` — environment variable management
-- `slack_sdk` — Slack integration (Python)
-- `google-api-python-client`, `google-auth-oauthlib` — Gmail/Google API access (Python)
-- `fastapi`, `flask`, `uvicorn` — web frameworks
-- `pydantic`, `httpx` — HTTP and data validation
-
-## Environment & Tools in the Container
-
-- Python 3.12 (aliased as `python` and `pip`)
-- Claude Code CLI (`claude`) installed globally via npm
-- OpenCode (`opencode-ai`) installed globally via npm
-- MCP server: `@modelcontextprotocol/server-slack`
-- MCP server: `@gongrzhe/server-gmail-autoauth-mcp`
-- ngrok for tunneling
-- Workspace mounted at `/workspace`
-
-## Gmail API Setup
-
-Place `credentials.json` (from Google Cloud Console) in your workspace directory. On first run it triggers OAuth and saves `token.json`. Both files should be in `.gitignore`.
+## What you may write
+- .memory/project/: you may add or update decision entries. Before adding one, check
+  MEMORY_INDEX.md for an entry on the same subject and update that one instead. Record a decision,
+  why, what was rejected, a Review by date and the next action. Update the index in the same change.
+- .memory/knowledge/ and .memory/reference/: read only. Never edit them and never change their
+  permissions or mounts. If a write is denied, stop and tell the owner what you wanted to change.
+- Never store credentials, tokens, personal or buyer data, session chatter, or anything the code,
+  tests or git history already show.

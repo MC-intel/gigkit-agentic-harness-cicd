@@ -1,500 +1,245 @@
-# Module 4.2 — LaunchCode Agentic Engineer (CI/CD)
+# gigkit
+Turn a freelance order into a tested, checked, packaged delivery.
 
-> **Note:** This repository covers **Module 4.2 (CI/CD) only.**
-> For Module 4.1 and Module 4.3, use the materials in the main course repository:
-> [https://github.com/jeffheaton/LaunchCodeAgenticEngineer/tree/main/module_4](https://github.com/jeffheaton/LaunchCodeAgenticEngineer/tree/main/module_4)
+Why: gigs are listed on Fiverr, Upwork and Contra, but nothing covers the step after an order
+arrives. gigkit drafts the scope and price reply, scaffolds the work, checks it for leaks and
+failures, and builds the zip the buyer gets. It never sends anything: the owner approves and sends.
 
-Docker development environment for LaunchCode's **Agentic Programming** course, Module 4.2 (CI/CD). Extends the Module 3 environment with:
+## Agent workflow quick start (under 15 minutes)
+Needs: Linux or macOS, Docker, git, a Claude subscription or API login. No Python packages on the host.
 
-- **Slack MCP server** — lets Claude Code prompts read and post to Slack
-- **Gmail MCP server** — lets Claude Code prompts read and send email
-- **Pre-configured skills** — custom slash commands available inside Claude Code
-- **Pre-configured agents** — autonomous sub-agents Claude Code can invoke for specialized tasks
+    git clone https://github.com/MC-intel/gigkit-agentic-harness-cicd.git && cd gigkit-agentic-harness-cicd
+    docker build -t gigkit-agentic:module4 .                      # about 3.5 minutes
+    OPEN_NETWORK=1 scripts/run-agent.sh orchestrator claude        # once: log in with /login, then exit
+    scripts/demo.sh                                                # boundaries, one defect run, checks
 
-## Quick Start
+The first run of `scripts/run-agent.sh` needs a terminal login because the model credential is kept
+in the Docker volume `claude-auth`, never in the repository. Environment variables: `AGENT_IMAGE`,
+`MEMORY_VOLUME`, `OPEN_NETWORK`, `RUN_TIMEOUT`, `MAX_BUDGET_USD`, `RETRIES`.
 
-Build and run locally:
+`demo.sh` should end with `8/8 deterministic checks passed`. With no argument it works on a scratch
+copy that still has a known, since-fixed defect (it prints the folder). Run your own defect in your
+checkout with `scripts/demo.sh "Template: <id>\nDefect: ... The plan is pre-approved by the owner."`.
 
-```bash
-cd module_4
-docker build -t agentic_engineer_4 .
-docker run -it --rm -p 8501:8501 -p 8502:8502 \
-  -e SLACK_BOT_TOKEN=xoxb-your-token \
-  -e SLACK_TEAM_ID=T0123456 \
-  -v "$PWD":/workspace \
-  agentic_engineer_4
-```
+Parallel sessions: use one clone or `git worktree` per session; containers share nothing but the
+login and, for write roles, the memory volume.
 
-Or pull the pre-built image from DockerHub:
+Troubleshooting and incidents: [docs/capstone/runbook.md](docs/capstone/runbook.md).
+Design: [docs/capstone/architecture.md](docs/capstone/architecture.md).
 
-```bash
-docker run -it --rm -p 8501:8501 -p 8502:8502 \
-  -e SLACK_BOT_TOKEN=xoxb-your-token \
-  -e SLACK_TEAM_ID=T0123456 \
-  -v "$PWD":/workspace \
-  heatonresearch/agentic_engineer_4:latest
-```
+## Usage
+Run from the repo root with `python3 -m gigkit`, or from anywhere with `bin/gigkit`.
 
-Full setup with Slack and Gmail (reads credentials from your shell environment):
+    bin/gigkit quote script              # draft a scope and price reply
+    bin/gigkit templates                 # id and title of each template
+    bin/gigkit new blank my-first-order  # create a workspace, print its path
+    bin/gigkit list                      # name, template, status, created (tab separated)
+    bin/gigkit check my-first-order      # pre-delivery gate
+    bin/gigkit deliver my-first-order    # check, then build the buyer zip
+    bin/gigkit demo --out demo-report    # whole flow on made-up data, HTML report
 
-```bash
-docker run -it --rm \
-  -p 8501:8501 -p 8502:8502 \
-  -e ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY \
-  -e SLACK_BOT_TOKEN=$SLACK_BOT_TOKEN \
-  -e SLACK_TEAM_ID=$SLACK_TEAM_ID \
-  -v "$PWD":/workspace \
-  -v "$HOME/.gmail-mcp":/root/.gmail-mcp \
-  heatonresearch/agentic_engineer_4:latest
-```
+Workspaces live in `$GIGKIT_HOME` (default `~/Documents/gigs`):
 
-Place `credentials.json` (from Google Cloud Console) in `$PWD` before running. The Gmail MCP will trigger OAuth on first use and persist the token in `~/.gmail-mcp/`.
+    my-first-order/
+      order.json   # template, name, created (UTC), status (starts as "new")
+      work/        # what you build for the buyer
+      samples/     # reference material, such as the buyer's input files
+      dist/        # made by "deliver": versioned zips and draft messages
 
-## Build
+Names are 1-64 characters from letters, digits, `.`, `_` and `-`, starting with a letter or
+digit. `new` never overwrites anything that already exists. Errors exit non-zero.
 
-```bash
-docker build -t agentic_engineer_4 .
-```
+## Example session
+Real output from `gigkit demo` (paths shortened to `$GIGKIT_HOME`).
 
-Force a complete rebuild (no cached layers):
+    $ bin/gigkit templates
+    blank	Blank workspace
+    csv-automation	CSV merge, cleanup and summary report
+    desktop-gui	Desktop window (tkinter) for a script
+    landing-page	Static landing page (HTML and CSS)
+    python-script	Python command line script
 
-```bash
-docker build --no-cache -t agentic_engineer_4 .
-```
+    $ bin/gigkit quote script
+    Hello,
 
-## Run
+    Thank you for your message. Here is a proposal for: Python command line script (basic package).
 
-### With a local workspace (recommended)
+    Scope:
+    - One script for a single, clearly defined task
+    - A README with run instructions
 
-```bash
-# macOS / Linux
-docker run -it --rm -p 8501:8501 -p 8502:8502 \
-  -e SLACK_BOT_TOKEN=xoxb-your-token \
-  -e SLACK_TEAM_ID=T0123456 \
-  -v "$PWD":/workspace \
-  agentic_engineer_4
+    Price: $15
+    Delivery: 2 days, counted from when I have your answers and files
+    Revisions: 1
 
-# Windows (PowerShell)
-docker run -it --rm -p 8501:8501 -p 8502:8502 `
-  -e SLACK_BOT_TOKEN=xoxb-your-token `
-  -e SLACK_TEAM_ID=T0123456 `
-  -v "${PWD}:/workspace" `
-  agentic_engineer_4
-```
+    Before we start, could you answer these questions?
+    1. What should the script do, step by step?
+    2. Can you share an example input and the output you expect from it? Please remove any private data.
+    3. Which operating system and Python version will you run it on?
+    4. How often will you run it, and how large is the input?
 
-Files created or edited inside `/workspace` are saved to your local folder and persist after the container exits.
-
-### Without a local workspace
-
-```bash
-docker run -it --rm -p 8501:8501 agentic_engineer_4
-```
-
-Any files created inside the container will be lost when it exits.
-
----
-
-## MCP Servers
-
-MCP (Model Context Protocol) servers extend Claude Code so that prompts can take real-world actions — posting to Slack, reading email, etc. — without writing any extra code. Both servers are pre-installed as global npm packages and pre-configured in `/root/.claude/settings.json` inside the image.
-
-### Slack MCP Server
-
-**Package:** `@modelcontextprotocol/server-slack`
-
-**Required environment variables** (pass with `-e` at `docker run`):
-
-| Variable          | Description                                           |
-| ----------------- | ----------------------------------------------------- |
-| `SLACK_BOT_TOKEN` | Bot User OAuth Token from your Slack App (`xoxb-…`)   |
-| `SLACK_TEAM_ID`   | Your Slack workspace ID (found in workspace settings) |
-
-**Getting a Slack Bot Token:**
-
-1. Go to [api.slack.com/apps](https://api.slack.com/apps) and create a new app.
-2. Under **OAuth & Permissions**, add Bot Token Scopes: `channels:read`, `chat:write`, `channels:history`, `users:read`.
-3. Install the app to your workspace and copy the **Bot User OAuth Token**.
-4. Copy your workspace's **Team ID** from the workspace URL or settings.
-
-**What it enables:** Claude Code prompts can list channels, read message history, post messages, and look up users in your Slack workspace.
-
-### Gmail MCP Server
-
-**Package:** `@gongrzhe/server-gmail-autoauth-mcp`
-
-**Setup (OAuth):**
-
-1. Go to [Google Cloud Console](https://console.cloud.google.com/) and create a project.
-2. Enable the **Gmail API**.
-3. Create OAuth 2.0 credentials (Desktop App type) and download `credentials.json`.
-4. Place `credentials.json` in your workspace directory (mounted at `/workspace`).
-5. On first use, the MCP server will open an OAuth flow and save a token. To persist the token across container restarts, mount the credentials directory:
-
-```bash
-docker run -it --rm -p 8501:8501 \
-  -v "$PWD":/workspace \
-  -v "$HOME/.gmail-mcp":/root/.gmail-mcp \
-  agentic_engineer_4
-```
-
-**What it enables:** Claude Code prompts can read, search, and send Gmail messages on behalf of the authenticated user.
-
----
-
-## Skills
-
-Skills are custom slash commands invoked by typing `/skill-name` inside a Claude Code session. Claude Code supports two ways to define skills, and this image uses both.
-
-### Pre-installed Skills
-
-| Skill                 | Description                                                 |
-| --------------------- | ----------------------------------------------------------- |
-| `/send-slack-message` | Send a message to a Slack channel via the Slack MCP server  |
-| `/check-gmail`        | Retrieve and summarize recent unread Gmail messages         |
-| `/send-email`         | Draft and send an email via the Gmail MCP server            |
-| `/summarize-session`  | Generate a bullet-point summary of the current work session |
-| `/rebuild-and-deploy` | Rebuild the Docker image and push it to DockerHub           |
-
----
-
-### SKILL.md files
-
-Each skill lives in its own Markdown file at `.claude/skills/<skill-name>/SKILL.md`. Inside the container these are placed at `/root/.claude/skills/`.
-
-```
-skills/
-  send-slack-message/SKILL.md
-  check-gmail/SKILL.md
-  send-email/SKILL.md
-  summarize-session/SKILL.md
-```
-
-**When to use this method:**
-
-- The skill prompt is more than a sentence or two.
-- The skill has multiple steps, conditional logic, or examples that benefit from formatting.
-- You want each skill in its own file for easier editing and version control.
-- You are building skills that will be shared or maintained over time.
-
-To add a skill, create a new directory and SKILL.md file:
-
-```bash
-mkdir -p skills/my-skill
-cat > skills/my-skill/SKILL.md << 'EOF'
-Description of what this skill does.
-
-Steps:
-1. First step Claude should take.
-2. Second step.
-3. Confirm result to the user.
-EOF
-```
-
-Then rebuild the image so the file is copied into `/root/.claude/skills/`:
-
-```bash
-docker build -t agentic_engineer_4 .
-```
-
-**Adding a skill at runtime (no rebuild required):**
-
-You can also add a skill directly inside a running container without rebuilding the image. The full path inside the container is:
-
-```
-/root/.claude/skills/<skill-name>/SKILL.md
-```
-
-For example:
-
-```bash
-mkdir -p /root/.claude/skills/my-skill
-nano /root/.claude/skills/my-skill/SKILL.md
-```
-
-Note: since the container is run with `--rm`, any skills added this way will be lost when the container exits. To persist them, add them to the `skills/` directory in this repo and rebuild.
-
----
-
-## Agents
-
-Agents are autonomous sub-agents that Claude Code can spin up to handle specialized tasks. Unlike skills (which are slash commands you invoke), agents are specialists that Claude Code invokes automatically when the task matches, or that you can request explicitly in a prompt.
-
-Agents are defined as Markdown files with YAML frontmatter and stored in `.claude/agents/` (inside the container: `/root/.claude/agents/`). Source files live in `agents/` in this repo and are copied in at image build time.
-
-### Pre-installed Agents
-
-| Agent           | Trigger description                                                                           |
-| --------------- | --------------------------------------------------------------------------------------------- |
-| `code-reviewer` | Reviews recent git changes for quality, security, and maintainability without modifying files |
-
-### Running an Agent
-
-**Explicitly — ask Claude Code to use it:**
-
-```
-Review my recent changes using the code-reviewer agent.
-```
-
-**Automatically** — Claude Code will invoke the agent on its own when the task matches the agent's description. For example, after you ask Claude to write a new feature, it may proactively run the code-reviewer agent.
-
-### How the code-reviewer Agent Works
-
-When invoked, `code-reviewer`:
-
-1. Runs `git diff` to find recent changes.
-2. Reads each modified file.
-3. Classifies every issue as **Critical**, **Warning**, or **Suggestion**.
-4. Provides a concrete fix example for every Critical and Warning item.
-
-It checks for:
-
-- Code clarity and naming conventions
-- Duplicated logic
-- Error handling and input validation
-- Exposed secrets or API keys
-- Test coverage for new behavior
-- Performance implications
-
-The agent never edits or creates files — it only reports.
-
-### Adding a New Agent
-
-1. Create a Markdown file in `agents/` with a YAML frontmatter block:
-
-```markdown
----
-name: my-agent
-description: >
-  One or two sentences describing when Claude Code should invoke this agent.
-tools: Read, Grep, Glob, Bash
-model: inherit
-permissionMode: default
----
-
-Your agent prompt goes here.
-```
-
-2. Rebuild the image:
-
-```bash
-docker build -t agentic_engineer_4 .
-```
-
-**Adding an agent at runtime (no rebuild required):**
-
-```bash
-mkdir -p /root/.claude/agents
-nano /root/.claude/agents/my-agent.md
-```
-
-Note: agents added this way are lost when the container exits (since it runs with `--rm`). Add them to `agents/` in this repo and rebuild to persist them.
-
-### Agent File Format
-
-| Field            | Description                                                         |
-| ---------------- | ------------------------------------------------------------------- |
-| `name`           | Identifier used to reference the agent                              |
-| `description`    | Tells Claude Code when to invoke the agent (be specific)            |
-| `tools`          | Comma-separated list of tools the agent may use                     |
-| `model`          | Model to use (`inherit` uses the same model as the parent session)  |
-| `permissionMode` | `default` respects normal permission prompts; `allowAll` skips them |
-
----
-
-## Running Subagent Containers
-
-`scripts/run-agent.sh` (macOS/Linux) and `scripts/run-agent.ps1` (Windows) launch a subagent container enforcing the governance policy for the given role. Pass the role name as the first argument; any additional arguments are forwarded to the container.
-
-**macOS / Linux:**
-
-```bash
-# Read-only workspace, no memory mount (reviewer, tester, project-manager)
-./scripts/run-agent.sh reviewer
-
-# Read-write workspace, memory mounted (implementer, orchestrator)
-./scripts/run-agent.sh implementer
-
-# Pass a command to run inside the container
-./scripts/run-agent.sh tester python3 -m pytest eval/ -v
-```
-
-**Windows (PowerShell):**
-
-```powershell
-# Read-only workspace, no memory mount
-.\scripts\run-agent.ps1 reviewer
-
-# Read-write workspace, memory mounted
-.\scripts\run-agent.ps1 implementer
-
-# Pass a command to run inside the container
-.\scripts\run-agent.ps1 tester python3 -m pytest eval/ -v
-```
-
-Override the default image (`launchcode-agentic:module4`) with the `AGENT_IMAGE` environment variable:
-
-```bash
-AGENT_IMAGE=heatonresearch/agentic_engineer_4:latest ./scripts/run-agent.sh implementer
-```
-
-```powershell
-$env:AGENT_IMAGE = 'heatonresearch/agentic_engineer_4:latest'
-.\scripts\run-agent.ps1 implementer
-```
-
----
-
-## Gmail API Credentials (Python SDK)
-
-In addition to the MCP server, the Python `google-api-python-client` library is available for direct API use in your code.
-
-Place `credentials.json` (from Google Cloud Console) in your workspace directory. On first run it triggers OAuth and saves `token.json`. Reference it in code as:
-
-```python
-from google_auth_oauthlib.flow import InstalledAppFlow
-
-flow = InstalledAppFlow.from_client_secrets_file("credentials.json", SCOPES)
-```
-
-Keep both files out of source control:
-
-```
-# .gitignore
-credentials.json
-token.json
-```
-
----
-
-## Running Streamlit Apps
-
-From inside the container:
-
-```bash
-streamlit run app.py
-```
-
-Then open [http://localhost:8501](http://localhost:8501) in your browser.
-
----
-
-## Running Unit Tests
-
-The test suite runs inside the Docker container, which has all dependencies pre-installed. Build the image first if you haven't already:
-
-```bash
-docker build -t agentic_engineer_4 .
-```
-
-### Run all eval tests
-
-```bash
-docker run --rm \
-  -v "$PWD":/workspace \
-  agentic_engineer_4 \
-  python3 -m pytest eval/ -v
-```
-
-### Run specific test suites
-
-```bash
-# Deterministic router and handoff-validator unit tests (fast, no external deps)
-docker run --rm -v "$PWD":/workspace agentic_engineer_4 \
-  python3 -m pytest eval/test_deterministic_router.py eval/test_deterministic_step.py -v
-
-# Full deterministic suite including CLI subprocess and directory-structure checks
-docker run --rm -v "$PWD":/workspace agentic_engineer_4 \
-  python3 -m pytest eval/test_deterministic.py -v
-
-# Governance policy / allow-list / skill-scope enforcement tests
-docker run --rm -v "$PWD":/workspace agentic_engineer_4 \
-  python3 -m pytest eval/test_policy.py -v
-
-# Rubric suite placeholders
-docker run --rm -v "$PWD":/workspace agentic_engineer_4 \
-  python3 -m pytest eval/test_rubric_suite.py -v
-```
-
-### What each suite checks
-
-| Suite | What it tests |
-| --- | --- |
-| `test_deterministic_router.py` | `scripts/route_task_deterministic.py` path-to-role routing logic |
-| `test_deterministic_step.py` | `scripts/validate_handoff_deterministic.py` field validation logic |
-| `test_deterministic.py` | CLI invocation of the validator, directory structure, governance-policy content |
-| `test_policy.py` | Storage allow-list, retrieval allow-list, skill-scope files, and container permissions all agree with `docs/governance-policy.md` |
-| `test_rubric_suite.py` | Rubric/judge placeholders — confirms ADR and CI design docs contain required content |
-
-### Notes
-
-- `eval/test_policy.py` reads `.skills/*.md` for skill-scope enforcement. The `.skills/` directory is currently empty — add per-role skill scope files there as you build out the governance lesson content.
-- Tests that check directory structure (`.agents`, `.skills`, `docs/adr`, etc.) expect those directories to exist in the bind-mounted workspace. They are created automatically when the container runs without a bind-mount.
-- `scripts/run-reviewer.py` is a safe sample that does **not** call a live LLM. It writes a deterministic advisory review so the CI workflow can be exercised without API spend.
-- Runtime logs belong under `logs/` and are gitignored.
-- Configure branch protection so `Policy Test Suite`, `Evaluation Harness`, and `Pipeline Integrity Check` are required status checks before merge.
-
----
-
-## Build & Deploy to DockerHub
-
-This section covers the full workflow for building the image and publishing it to DockerHub so students can pull it without building locally.
-
-### Prerequisites
-
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) installed and running
-- A DockerHub account (free at [hub.docker.com](https://hub.docker.com))
-- Logged in to DockerHub on your machine:
-
-```bash
-docker login
-```
-
-### Step 1 — Build and tag for DockerHub
-
-Build the image and tag it with your DockerHub username and repository name. Replace `heatonresearch` with your DockerHub username if different.
-
-```bash
-cd module_4
-docker build -t heatonresearch/agentic_engineer_4:latest .
-```
-
-To tag a specific version number alongside `latest` (recommended so students can pin to a known-good version):
-
-```bash
-docker build \
-  -t heatonresearch/agentic_engineer_4:latest \
-  -t heatonresearch/agentic_engineer_4:3.0 .
-```
-
-Force a full rebuild ignoring all cached layers:
-
-```bash
-docker build --no-cache \
-  -t heatonresearch/agentic_engineer_4:latest \
-  -t heatonresearch/agentic_engineer_4:3.0 .
-```
-
-### Step 2 — Push to DockerHub
-
-```bash
-docker push heatonresearch/agentic_engineer_4:latest
-docker push heatonresearch/agentic_engineer_4:3.0
-```
-
-Both tags must be pushed separately. The `latest` tag is what students get by default when they don't specify a version.
-
-### Step 3 — Verify the image is public
-
-Visit `https://hub.docker.com/r/heatonresearch/agentic_engineer_4` and confirm the repository visibility is set to **Public** so students can pull without logging in.
-
-### Pulling the image (students)
-
-Once published, students can run the image directly without cloning the repo or building anything:
-
-```bash
-docker run -it --rm -p 8501:8501 -p 8502:8502 \
-  -e SLACK_BOT_TOKEN=xoxb-your-token \
-  -e SLACK_TEAM_ID=T0123456 \
-  -v "$PWD":/workspace \
-  heatonresearch/agentic_engineer_4:latest
-```
+    Anything outside the scope above would be agreed and priced separately.
+
+    Thank you
+
+    --- Owner only, do not send ---
+    Price $15, platform fee 20%, your net $12.00
+    Nothing was sent. Prices are placeholders: check them before you reply.
+
+    $ bin/gigkit new blank demo-blank
+    $GIGKIT_HOME/demo-blank
+
+    $ bin/gigkit check demo-blank
+    tests failed (exit status 1); run them in work/ to see why
+    work/README.md: missing
+    demo-blank: not ready, 2 problem(s)
+
+    $ bin/gigkit new csv-automation demo-csv-automation
+    $GIGKIT_HOME/demo-csv-automation
+
+    $ bin/gigkit check demo-csv-automation
+    demo-csv-automation: clean, 14 test(s) passed
+
+    $ bin/gigkit deliver demo-csv-automation
+    $GIGKIT_HOME/demo-csv-automation/dist/demo-csv-automation-v1.zip
+    $GIGKIT_HOME/demo-csv-automation/dist/demo-csv-automation-v1-message.md
+    Nothing was sent. Review the zip and the message before you send them.
+
+    $ bin/gigkit list
+    demo-blank	blank	new	2026-11-29T01:03:31+00:00
+    demo-csv-automation	csv-automation	new	2026-11-29T01:03:31+00:00
+
+## Demo
+    bin/gigkit demo --out DIR
+
+Runs the whole flow on made-up data in a temporary `GIGKIT_HOME` (your real orders are never
+touched, nothing is sent): `templates`, `quote script`, then `new`, `check` and `deliver` for every
+template, the csv-automation sample, and `list`. `blank` and `landing-page` are checked once as
+generated (they fail, as they should), then filled with made-up content and checked again.
+
+It writes two files to `DIR` (created if needed; existing files are never overwritten):
+
+- `index.html`: a self-contained report (no scripts or external requests) with each template's
+  check result, zip contents and draft delivery note, and the sample CSV report;
+- `transcript.txt`: every command and its output.
+
+It prints both paths and exits 0, or exits 1 if any step failed (the report shows which).
+
+## Assistant skill
+`skill/SKILL.md` (name `gigkit`) tells an AI assistant how to handle an order with gigkit: quote,
+scaffold, build, check, package, then hand over. The owner approves anything sent to a buyer.
+To install it for Claude Code, copy or link the `skill` folder to `~/.claude/skills/gigkit`.
+
+## Quote
+    bin/gigkit quote <package-id> [--tier basic|standard|premium] [--fee 0.20] [--packages FILE]
+
+Prints a reply draft to a buyer: scope, price, delivery days, revisions and questions to ask.
+The tier defaults to `basic`. Review and edit the draft before you send it yourself.
+
+After the draft it shows your net after the platform fee, marked "Owner only". That part goes to
+stderr, so `bin/gigkit quote script > reply.txt` saves only the buyer text. `--fee` is a fraction
+from 0 up to (not including) 1, with at most 4 decimals; check your platform's current fee. The
+net is `price x (1 - fee)`, rounded half up to the cent.
+
+Package ids and starting prices in USD (basic / standard / premium):
+
+| id | prices |
+|---|---|
+| `script` | 15 / 45 / 100 |
+| `csv-automation` | 30 / 75 / 150 |
+| `desktop-gui` | 25 / 60 / 125 |
+| `landing-page` | 80 / 150 / 200 |
+
+These prices, days, revisions and scopes are editable placeholders, not published listings. Edit
+`gigkit/packages.json`, or pass `--packages FILE`, which replaces the built-in file (it is not
+merged). The file maps each id to its data. Every package needs all three tiers, and each text is
+one line:
+
+    {"my-package": {"title": "...", "questions": ["..."], "tiers": {
+      "basic":    {"price": 10, "days": 2, "revisions": 1, "scope": ["..."]},
+      "standard": {"price": 20, "days": 3, "revisions": 2, "scope": ["..."]},
+      "premium":  {"price": 30, "days": 5, "revisions": 3, "scope": ["..."]}}}}
+
+Package ids are not template ids: for a `script` order, use the `python-script` template.
+
+## Check before delivery
+`gigkit check <name>` exits 0 only when `work/` is clean. Otherwise it exits 1 and lists every
+problem, with `file:line` where there is one:
+
+- the template's test command fails, runs longer than 10 minutes, or runs no tests (none found
+  or all skipped; the command must print unittest's `Ran N tests` line);
+- `work/README.md` is missing or empty;
+- `TODO`, `FIXME` or placeholder text remains, including the `landing-page` sample copy;
+- something looks like a credential, such as private keys, common API keys and tokens, passwords in URLs,
+  or a password, secret, token or key assigned a literal value;
+- a home folder path (`/home/...`, `/Users/...`, `C:\Users\...`) or a `.env` file is present
+  (`.env.example`, `.env.sample` and `.env.template` are allowed, and their contents checked);
+- `work/` holds a symbolic link, `.git` data or a special file.
+
+The report never quotes file contents or test output. The tests run your workspace's code, so
+only check work you trust. Only `work/` is checked (not `samples/`); `.pyc` files are ignored.
+The checks are patterns: they can miss things, do not look inside archives or compressed
+documents (zip, xlsx, docx, PDF) and do not replace reading the delivery. A new `blank`
+workspace fails until you add a README and tests; a new `landing-page` fails until you replace
+its sample text.
+
+## Deliver
+`gigkit deliver <name>` runs `check` first. If check finds anything, it prints the same report,
+exits 1 and builds nothing. Otherwise it writes two files to the workspace's `dist/`:
+
+- `<name>-vN.zip`: the files in `work/`, plus a `MANIFEST` of their SHA-256 sums (after unzipping,
+  `sha256sum -c MANIFEST` verifies them on Linux);
+- `<name>-vN-message.md`: a short delivery note draft. Review and edit it, and delete the comment
+  on its first line, before you send it.
+
+The zip never holds the workspace's `samples/` or anything outside `work/`. From inside `work/` it
+also leaves out folders named `samples` or `__pycache__`, `.pyc` and `.pyo` files, and hidden files
+and folders (including `.env.example`). Each one is printed as `left out: ...`; if the buyer needs
+it, rename it. Symbolic links are refused by `check` and never followed. A file or folder called
+`MANIFEST` (any case) at the top of `work/`, or a file name with a backslash or unprintable
+characters, stops the delivery.
+
+N is one more than the highest version already in `dist/`, so an earlier version is never
+overwritten. gigkit never sends anything.
+
+## Templates
+- `blank`: empty workspace.
+- `python-script`: command line script (`main.py`, argparse) that summarizes a text file.
+- `csv-automation`: `merge_csv.py` merges and cleans CSV files and writes a summary report.
+
+- `desktop-gui`: tkinter window (`app.py`) that runs the buyer's script (`script.py`) on a chosen
+  file. The run logic is in `runner.py`, so tests need neither tkinter nor a display.
+- `landing-page`: responsive, accessible static page (HTML and CSS) with no external requests. Its
+  test checks structure, local links and assets, and that nothing is loaded from elsewhere.
+
+Every template except `blank` works as generated and puts its code, unittest tests and a
+buyer-facing `README.md` (Windows, Mac and Linux) in `work/`; the script templates also include
+synthetic sample input. Adapt them to the order, including that README. Run their tests from
+inside `work/`:
+
+    python3 -m unittest discover -s tests -v
+
+The `desktop-gui` tests use stand-in widgets, so open the window on a machine with tkinter and
+look at it before delivering. Likewise view a landing page in a browser: its tests do not judge
+looks or colour contrast.
+
+## Adding a template
+Create `gigkit/templates/<id>/template.json` (the id follows the same rules as names):
+
+    {"title": "Blank workspace", "test": ["python3", "-m", "unittest", "discover", "-s", "tests", "-v"]}
+
+`test` is the test command as a list of arguments. Anything in `gigkit/templates/<id>/files/`
+is copied into a new workspace's `work/`.
+
+## Rules for contributors
+- Python 3.12, standard library only. Tests: `python3 -m unittest discover -s tests -v`.
+- No network calls. No real personal data, buyer names or account details in the repo.
+
+## This repository (Module 4)
+
+A fork of `LaunchCodeEducation/LaunchCodeAgenticEngineerMod4` holding gigkit and its agent
+harness. The sample app, sample agents, skills and MCP servers of the course repo were replaced
+by gigkit's own (`.claude/`, `mcp/`, `eval/`, `docs/`, `.memory/`, `scripts/`).
+
+    docker build -t gigkit-agentic:module4 .
+    scripts/run-agent.sh orchestrator claude --agent defect-orchestrator

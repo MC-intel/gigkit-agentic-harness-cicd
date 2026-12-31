@@ -1,18 +1,28 @@
-# Orchestration Diagram
+# Orchestration: fixing one reported template defect
 
-```mermaid
-flowchart TD
-    A[Orchestrator] --> B[Detect changed files]
-    B --> C[Validate handoff JSON\nvalidate_handoff_deterministic.py]
-    C --> D{Route task}
-    D -->|code| E[Implementer]
-    D -->|review| F[Reviewer]
-    D -->|tests| G[Tester]
-    D -->|description| H[Project Manager]
-    E --> I[Policy and eval gates]
-    F --> I
-    G --> I
-    H --> I
-```
+    owner: template id + defect report
+      |
+      v
+    defect-orchestrator  (delegates only)
+      |  template id, report
+      v
+    defect-triager  --> plan + acceptance test --- not reproducible ---> stop, report
+      |
+      v
+    HUMAN CHECKPOINT 1: owner approves the plan
+      |  template id, report, approved plan, acceptance test
+      v
+    defect-implementer  --> files changed
+      |  template id, report, acceptance test, files changed
+      v
+    defect-verifier  --> verdict
+      |  fail (once): issues go back to the implementer, verify again
+      |  fail twice: stop, report as not fixed
+      v
+    orchestrator report
+      |
+      v
+    HUMAN CHECKPOINT 2: owner reviews the diff, commits, updates the board
 
-The validator is deterministic and does not call a model. Agentic steps still run under the per-role governance policy.
+Roles as the course names them: triager = planner, implementer, verifier = tester and reviewer of the change;
+template-reviewer and delivery-note-writer run on their own. Full picture: docs/capstone/architecture.md.

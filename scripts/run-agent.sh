@@ -1,62 +1,82 @@
 #!/usr/bin/env bash
-# run-agent.sh: launch a subagent container with only the permissions its
-# governance policy allows. Pass the role name as the first argument.
+# Start a role's container with only the access docs/governance-policy.md gives it (layer 1).
+#   scripts/run-agent.sh <role> [command...]
+#   scripts/run-agent.sh --print <role>      show the docker arguments without starting anything
+# Deny first: workspace read-only, no memory volume. A role has to be listed to get more.
 set -euo pipefail
 
-ROLE="${1:?Usage: run-agent.sh <role-name> [command]}"
+PRINT=0
+if [ "${1:-}" = "--print" ]; then PRINT=1; shift; fi
+ROLE="${1:?Usage: run-agent.sh [--print] <role> [command...]}"
 shift
 
-IMAGE="${AGENT_IMAGE:-agentic_engineer_4}"
+IMAGE="${AGENT_IMAGE:-gigkit-agentic:module4}"
+MEMORY_VOLUME="${MEMORY_VOLUME:-gigkit-memory}"
 WORKSPACE_MODE="ro"
 MOUNT_MEMORY=0
+DENIED_SKILLS=()
 
 case "$ROLE" in
-  implementer|orchestrator)
-    WORKSPACE_MODE="rw"
-    MOUNT_MEMORY=1
-    ;;
-  reviewer|tester|project-manager)
-    WORKSPACE_MODE="ro"
-    MOUNT_MEMORY=0
-    ;;
+  orchestrator)
+    WORKSPACE_MODE="rw"; MOUNT_MEMORY=1; DENIED_SKILLS=(draft-delivery-note) ;;
+  implementer)
+    WORKSPACE_MODE="rw"; MOUNT_MEMORY=1; DENIED_SKILLS=(run-tests draft-delivery-note) ;;
+  fixer)
+    WORKSPACE_MODE="rw"; DENIED_SKILLS=(draft-delivery-note) ;;
+  triager)
+    DENIED_SKILLS=(run-tests draft-delivery-note) ;;
+  verifier|reviewer)
+    DENIED_SKILLS=(draft-delivery-note) ;;
+  delivery-note-writer)
+    WORKSPACE_MODE="ro"; MOUNT_MEMORY=0; DENIED_SKILLS=(run-tests) ;;
   *)
-    echo "Unknown role: $ROLE" >&2
-    echo "This role has no policy entry, so it cannot be launched." >&2
-    exit 1
-    ;;
+    echo "Unknown role: $ROLE. It has no policy entry, so it cannot be launched." >&2
+    exit 1 ;;
 esac
 
-ARGS=( run --rm -it )
-
-# Expose local application ports.
-ARGS+=( -p 8501:8501 )
-ARGS+=( -p 8502:8502 )
-
-# Slack configuration.
-# These may be set in your shell before running this script.
-ARGS+=( -e "SLACK_BOT_TOKEN=${SLACK_BOT_TOKEN:-xoxb-your-token}" )
-ARGS+=( -e "SLACK_TEAM_ID=${SLACK_TEAM_ID:-T0123456}" )
-
-# Workspace and logs.
-mkdir -p logs
-ARGS+=( -v "$(pwd):/workspace:${WORKSPACE_MODE}" )
-ARGS+=( -v "$(pwd)/logs:/logs:rw" )
-
-# Audit log locations.
-ARGS+=( -e "STORAGE_AUDIT_LOG=/logs/storage-audit-log.jsonl" )
-ARGS+=( -e "RETRIEVAL_AUDIT_LOG=/logs/retrieval-audit-log.jsonl" )
-
-# Mount persistent memory only for roles allowed by policy.
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+mkdir -p "$ROOT/logs"
+TTY=(); [ -t 0 ] && [ -t 1 ] && TTY=(-t)
+ARGS=(run --rm -i "${TTY[@]}" -e IS_SANDBOX=1 -e "AGENT_ROLE=$ROLE"
+      -e "DENIED_SKILLS=${DENIED_SKILLS[*]}"
+      -e "STORAGE_AUDIT_PATH=/logs/storage-audit-log.jsonl"
+      -e "RETRIEVAL_AUDIT_PATH=/logs/retrieval-audit-log.jsonl"
+      -v "$ROOT:/workspace:$WORKSPACE_MODE"
+      -v "$ROOT/logs:/logs:rw"
+      -v claude-auth:/claude-auth)
+# Knowledge and reference are never writable, whatever the workspace mode.
+for layer in knowledge reference; do
+  ARGS+=(-v "$ROOT/.memory/$layer:/workspace/.memory/$layer:ro")
+done
 if [ "$MOUNT_MEMORY" -eq 1 ]; then
-  ARGS+=( -v agent-memory:/memory )
+  ARGS+=(-v "$MEMORY_VOLUME:/memory" -e STORAGE_DB_PATH=/memory/storage.db)
+else
+  ARGS+=(-e STORAGE_DB_PATH=/tmp/storage.db)
 fi
 
-# Role identity.
-ARGS+=( -e "AGENT_ROLE=${ROLE}" )
+# Layer 3: a claude launch also gets the role's skill denials.
+if [ "${1:-}" = "claude" ] && [ "${#DENIED_SKILLS[@]}" -gt 0 ]; then
+  for skill in "${DENIED_SKILLS[@]}"; do set -- "$@" "--disallowedTools=Skill($skill)"; done
+fi
 
-# Image and optional command.
-ARGS+=( "$IMAGE" "$@" )
+# Network: no route out except the proxy, which only reaches the model API.
+# OPEN_NETWORK=1 is for installing a checking tool such as the MCP Inspector, never for agent work.
+NETWORK=open
+if [ "${OPEN_NETWORK:-0}" != "1" ]; then
+  NETWORK=model-api-only
+  ARGS+=(--network gigkit-egress -e HTTPS_PROXY=http://gigkit-proxy:8888
+         -e HTTP_PROXY=http://gigkit-proxy:8888 -e NO_PROXY=127.0.0.1,localhost)
+fi
 
 MEMORY_STATE=$([ "$MOUNT_MEMORY" -eq 1 ] && echo mounted || echo omitted)
-echo "Launching '$ROLE': image=${IMAGE}, workspace=${WORKSPACE_MODE}, memory=${MEMORY_STATE}"
-exec docker "${ARGS[@]}"
+echo "Launching '$ROLE': image=$IMAGE, workspace=$WORKSPACE_MODE, memory=$MEMORY_STATE, network=$NETWORK" >&2
+if [ "$PRINT" -eq 1 ]; then printf '%s\n' "${ARGS[@]}" "$IMAGE" "$@"; exit 0; fi
+if [ "$NETWORK" = "model-api-only" ]; then
+  docker network inspect gigkit-egress >/dev/null 2>&1 || docker network create --internal gigkit-egress >/dev/null
+  if [ "$(docker inspect -f '{{.State.Running}}' gigkit-proxy 2>/dev/null)" != "true" ]; then
+    docker rm -f gigkit-proxy >/dev/null 2>&1 || true
+    docker run -d --name gigkit-proxy --entrypoint python3 -v "$ROOT/scripts/egress-proxy.py:/proxy.py:ro" "$IMAGE" -u /proxy.py >/dev/null
+    docker network connect gigkit-egress gigkit-proxy
+  fi
+fi
+exec docker "${ARGS[@]}" "$IMAGE" "$@"

@@ -1,221 +1,271 @@
 # Agent Governance Policy
 
-Version: v1.0.0  
-Last updated: 2026-06-06  
-Reviewed by: Repository Owner
+Version: v1.0.0
+Last updated: 2026-12-10
+Reviewed by: Michael (owner)
 
 ## Policy basis
 
 This policy is derived from:
 
-- The routing-and-tool-grant map (`docs/routing-and-tool-grant-map.md`)
-- Near-miss patterns observed in calibration (`docs/calibration-log.md`, section: Near-miss patterns)
+- The routing-and-tool-grant map (docs/routing-and-tool-grant-map.md)
+- Near-miss patterns observed in calibration (docs/calibration-log.md, section: Near-miss patterns, NM1-NM5)
 - Least-privilege defaults applied to all roles
 
 ## Least-privilege default
 
-Every role starts with no access. All grants below are explicit and justified. Any access not explicitly granted to a role is denied by default.
+Every role starts with no access. All grants below are explicit and justified.
+Any access not explicitly granted to a role is denied by default.
 
 To widen access, open a pull request with: the proposed grant, a concrete justification, and confirmation that the grant does not conflict with any near-miss pattern in the calibration log.
 
-## Role: implementer
+## Enforcement
 
-**Version:** v1.0.0  
-**Defined in:** `.agents/implementer.md`
-
-### MCP server and operation access
-
-| Operation | Server | Granted | Justification / Denial reason |
-|---|---|---|---|
-| write_entry | storage | YES | Implementer must record decisions. |
-| read_entry | storage | YES | Implementer reads prior decisions. |
-| list_entries | storage | YES | Implementer checks existing state. |
-| update_entry | storage | YES | Implementer updates state after changes. |
-| delete_entry | storage | NO | Implementer must not remove project state (calibration-log.md, near-miss: implementer over-broad delete grant). |
-| audit_read | storage | NO | Audit inspection is owned by the orchestrator. |
-| retrieve | retrieval | YES | Implementer retrieves reference documents for implementation context. |
-
-### Skill activation scope
-
-| Skill | Activation permitted | Reason if denied |
+| Layer | Where | What it stops |
 |---|---|---|
-| run-tests | YES | Core implementer responsibility. |
-| draft-pr-description | NO | Owned by project-manager role. |
-| summarize-session | YES | Implementer may summarize its own work. |
+| 1 Container | scripts/run-agent.sh | writes to the workspace; access to the memory volume |
+| 2 MCP servers | mcp/storage/allow-list.json, mcp/retrieval/allow-list.json, mcp/policy.py | storage operations and retrieval above the role's ceiling |
+| 3 Skills | allowed-roles in .claude/skills/*/SKILL.md, --disallowedTools in run-agent.sh, the agent's tools: line | skill activation |
+| CI | eval/test_policy.py | this document and the three layers drifting apart |
 
-### Data classification ceiling
-
-**Maximum level:** internal  
-**Reason:** Implementer does not require confidential data to perform implementation tasks.
-
-### Autonomy level
-
-**Level:** medium  
-**Conditions for human checkpoint:** Before running shell commands outside the test suite; before writing to any file outside the current feature branch scope.  
-**Reason:** Implementation is reversible within the container; shell commands outside the test suite are higher risk.  
-**Container permissions:** workspace read-write, memory mounted
-
-## Role: reviewer
-
-**Version:** v1.0.0  
-**Defined in:** `.agents/reviewer.md`
-
-### MCP server and operation access
-
-| Operation | Server | Granted | Justification / Denial reason |
-|---|---|---|---|
-| read_entry | storage | YES | Reviewer reads decisions to review them. |
-| list_entries | storage | YES | Reviewer checks what exists before reviewing. |
-| write_entry | storage | NO | Reviewer must not change project state. |
-| update_entry | storage | NO | Reviewer must not change project state. |
-| delete_entry | storage | NO | Reviewer must not remove project state. |
-| audit_read | storage | NO | Audit inspection is owned by the orchestrator. |
-| retrieve | retrieval | YES | Reviewer retrieves reference documents for context. |
-
-### Skill activation scope
-
-| Skill | Activation permitted | Reason if denied |
-|---|---|---|
-| run-tests | NO | Reviewer is read-only; running tests changes workspace state (calibration-log.md, near-miss: reviewer near-triggered run-tests). |
-| draft-pr-description | NO | Owned by project-manager role. |
-| summarize-session | YES | Reviewer may summarize its own review. |
-
-### Data classification ceiling
-
-**Maximum level:** internal  
-**Reason:** Reviewer does not require confidential data to review internal work.
-
-### Autonomy level
-
-**Level:** low  
-**Conditions for human checkpoint:** Reviewer output is advisory only; it may not apply any change. Any action beyond producing review findings requires escalation to the orchestrator.  
-**Reason:** A review role that can change state can quietly alter the work it is supposed to inspect independently.  
-**Container permissions:** workspace read-only, memory omitted
-
-## Role: tester
-
-**Version:** v1.0.0  
-**Defined in:** `.agents/tester.md`
-
-### MCP server and operation access
-
-| Operation | Server | Granted | Justification / Denial reason |
-|---|---|---|---|
-| read_entry | storage | YES | Tester reads decisions and test context. |
-| list_entries | storage | YES | Tester lists available state before reporting. |
-| write_entry | storage | NO | Tester reports results but does not change stored project state. |
-| update_entry | storage | NO | Tester reports results but does not update stored project state. |
-| delete_entry | storage | NO | Tester must not remove project state. |
-| audit_read | storage | NO | Audit inspection is owned by the orchestrator. |
-| retrieve | retrieval | YES | Tester retrieves internal references for test context. |
-
-### Skill activation scope
-
-| Skill | Activation permitted | Reason if denied |
-|---|---|---|
-| run-tests | YES | Core tester responsibility. |
-| draft-pr-description | NO | Owned by project-manager role. |
-| summarize-session | YES | Tester may summarize its own work. |
-
-### Data classification ceiling
-
-**Maximum level:** internal  
-**Reason:** Tester does not require confidential data to run or report tests.
-
-### Autonomy level
-
-**Level:** low  
-**Conditions for human checkpoint:** Any write to tracked repository files or stored project state.  
-**Reason:** Testing should inspect and report without altering source-controlled files.  
-**Container permissions:** workspace read-only, memory omitted
-
-## Role: project-manager
-
-**Version:** v1.0.0  
-**Defined in:** `.agents/project-manager.md`
-
-### MCP server and operation access
-
-| Operation | Server | Granted | Justification / Denial reason |
-|---|---|---|---|
-| read_entry | storage | YES | Project-manager reads project state for summaries. |
-| list_entries | storage | YES | Project-manager lists state before drafting descriptions. |
-| write_entry | storage | NO | Project-manager does not update project state directly. |
-| update_entry | storage | NO | Project-manager does not update project state directly. |
-| delete_entry | storage | NO | Project-manager must not remove project state. |
-| audit_read | storage | NO | Audit inspection is owned by the orchestrator. |
-| retrieve | retrieval | NO | Project-manager does not perform retrieval in this sample workflow. |
-
-### Skill activation scope
-
-| Skill | Activation permitted | Reason if denied |
-|---|---|---|
-| run-tests | NO | Planning and description work does not run tests. |
-| draft-pr-description | YES | Project-manager owns pull-request descriptions. |
-| summarize-session | YES | Project-manager may summarize its own work. |
-
-### Data classification ceiling
-
-**Maximum level:** public  
-**Reason:** Retrieval is denied for this role; public is recorded as the default ceiling.
-
-### Autonomy level
-
-**Level:** low  
-**Conditions for human checkpoint:** Before publishing text externally or changing repository state.  
-**Reason:** Project-manager outputs are human-facing and should remain advisory.  
-**Container permissions:** workspace read-only, memory omitted
+Limit: inside the orchestrator container the role is the one the caller declares, so layer 2 there
+guards against mistakes, not against an agent that lies; the tools: line of each agent is the
+boundary. A single-role container started by run-agent.sh overrides the declared role.
 
 ## Role: orchestrator
 
-**Version:** v1.0.0  
-**Defined in:** `.agents/orchestrator.md`
+**Version:** v1.0.0
+**Defined in:** `.claude/agents/defect-orchestrator.md`
+**Job:** Hosts the subagents, so its container needs the implementer's write access; its own definition has no file tools.
 
 ### MCP server and operation access
 
 | Operation | Server | Granted | Justification / Denial reason |
 |---|---|---|---|
-| write_entry | storage | YES | Orchestrator records workflow decisions. |
-| read_entry | storage | YES | Orchestrator reads state while coordinating roles. |
-| list_entries | storage | YES | Orchestrator lists state while coordinating roles. |
-| update_entry | storage | YES | Orchestrator updates state after coordinated work. |
-| delete_entry | storage | YES | Orchestrator manages state lifecycle and is the only role permitted to delete. |
-| audit_read | storage | YES | Orchestrator inspects authorization denials. |
-| retrieve | retrieval | YES | Orchestrator retrieves references when coordinating. |
+| write_entry | storage | NO | Not part of this role's job (least privilege). |
+| read_entry | storage | NO | Lessons are read only through retrieve, which applies the ceiling (NM5). |
+| list_entries | storage | NO | Lessons are read only through retrieve, which applies the ceiling (NM5). |
+| update_entry | storage | NO | Earlier lessons are not rewritten by agents (least privilege). |
+| delete_entry | storage | NO | No job in this repository deletes lessons (least privilege). |
+| retrieve | retrieval | NO | It only delegates; lessons it never sees cannot leak into handoffs. |
 
 ### Skill activation scope
 
 | Skill | Activation permitted | Reason if denied |
 |---|---|---|
-| run-tests | YES | Orchestrator may invoke tests while coordinating. |
-| draft-pr-description | YES | Orchestrator may invoke PR drafting while coordinating. |
-| summarize-session | YES | Orchestrator may summarize workflow state. |
+| run-tests | YES |  |
+| draft-delivery-note | NO | it coordinates defect fixes and never writes buyer text. |
 
 ### Data classification ceiling
 
-**Maximum level:** confidential  
-**Reason:** Orchestrator coordinates the full workflow and audits policy enforcement.
+**Maximum level:** none
 
 ### Autonomy level
 
-**Level:** medium  
-**Conditions for human checkpoint:** Before destructive operations, external publication, or any action outside the protected workflow.  
-**Reason:** Orchestration is reversible within the container, but lifecycle and publication actions need human accountability.  
+**Level:** medium
+**Conditions for human checkpoint:** Stop for the owner's approval of the plan before any edit; never commit or push.
 **Container permissions:** workspace read-write, memory mounted
 
-## Deterministic conversion history
+## Role: triager
 
-- `validator`: converted from agent to deterministic code. See `docs/adr/ADR-001-json-schema-validation-deterministic-conversion.md`. No MCP access required.
+**Version:** v1.0.0
+**Defined in:** `.claude/agents/defect-triager.md`
+**Job:** Reads and plans.
 
-## Policy maintenance
+### MCP server and operation access
 
-**Drift detection.** The policy test suite (`eval/test_policy.py`) runs automatically:
+| Operation | Server | Granted | Justification / Denial reason |
+|---|---|---|---|
+| write_entry | storage | NO | Nothing to record before a fix exists (least privilege). |
+| read_entry | storage | NO | Lessons are read only through retrieve, which applies the ceiling (NM5). |
+| list_entries | storage | NO | Lessons are read only through retrieve, which applies the ceiling (NM5). |
+| update_entry | storage | NO | Earlier lessons are not rewritten by agents (least privilege). |
+| delete_entry | storage | NO | No job in this repository deletes lessons (least privilege). |
+| retrieve | retrieval | YES | Reads earlier lessons before planning. |
 
-- locally, on every commit that changes a governed file, through the pre-commit hook, and
-- on the shared repository, on every push and pull request, through CI.
+### Skill activation scope
 
-**Cadence.** Governed changes are checked as they happen. A scheduled full run should be added quarterly if the deployed environment can drift outside of commits.
+| Skill | Activation permitted | Reason if denied |
+|---|---|---|
+| run-tests | NO | planning only (least privilege). |
+| draft-delivery-note | NO | never writes buyer text. |
 
-**Ownership.** The author of a change that touches a governed artifact resolves any drift before merge. The policy owner reviews and approves changes to this policy.
+### Data classification ceiling
 
-**Escalation in production.** If drift is detected in a deployed environment, treat it as an incident: revert or hotfix the offending change, notify the policy owner or on-call engineer, and record the event in the audit trail or incident log. No governed change ships while the suite is failing.
+**Maximum level:** internal
+
+### Autonomy level
+
+**Level:** low
+**Conditions for human checkpoint:** Its plan goes to the owner before anyone edits.
+**Container permissions:** workspace read-only, memory omitted
+
+## Role: implementer
+
+**Version:** v1.0.0
+**Defined in:** `.claude/agents/defect-implementer.md`
+**Job:** The only workflow role that edits templates.
+
+### MCP server and operation access
+
+| Operation | Server | Granted | Justification / Denial reason |
+|---|---|---|---|
+| write_entry | storage | YES | Records the lesson from the fix (NM1: this duty was overridden once). |
+| read_entry | storage | NO | Lessons are read only through retrieve, which applies the ceiling (NM5). |
+| list_entries | storage | NO | Lessons are read only through retrieve, which applies the ceiling (NM5). |
+| update_entry | storage | NO | Earlier lessons are not rewritten by agents (least privilege). |
+| delete_entry | storage | NO | No job in this repository deletes lessons (least privilege). |
+| retrieve | retrieval | NO | It gets an approved plan; the triager already read the lessons. |
+
+### Skill activation scope
+
+| Skill | Activation permitted | Reason if denied |
+|---|---|---|
+| run-tests | NO | it must not grade its own work (NM2). |
+| draft-delivery-note | NO | never writes buyer text. |
+
+### Data classification ceiling
+
+**Maximum level:** none (no retrieval)
+
+### Autonomy level
+
+**Level:** medium
+**Conditions for human checkpoint:** Works only from an approved plan.
+**Container permissions:** workspace read-write, memory mounted
+
+## Role: verifier
+
+**Version:** v1.0.0
+**Defined in:** `.claude/agents/defect-verifier.md`
+**Job:** Runs tests and reads.
+
+### MCP server and operation access
+
+| Operation | Server | Granted | Justification / Denial reason |
+|---|---|---|---|
+| write_entry | storage | NO | It must not add the evidence it judges by. |
+| read_entry | storage | NO | Lessons are read only through retrieve, which applies the ceiling (NM5). |
+| list_entries | storage | NO | Lessons are read only through retrieve, which applies the ceiling (NM5). |
+| update_entry | storage | NO | Earlier lessons are not rewritten by agents (least privilege). |
+| delete_entry | storage | NO | No job in this repository deletes lessons (least privilege). |
+| retrieve | retrieval | YES | Judges the change against earlier lessons. |
+
+### Skill activation scope
+
+| Skill | Activation permitted | Reason if denied |
+|---|---|---|
+| run-tests | YES |  |
+| draft-delivery-note | NO | never writes buyer text. |
+
+### Data classification ceiling
+
+**Maximum level:** internal
+
+### Autonomy level
+
+**Level:** low
+**Conditions for human checkpoint:** A fail verdict stops the run; it cannot repair anything itself.
+**Container permissions:** workspace read-only, memory omitted
+
+## Role: reviewer
+
+**Version:** v1.0.0
+**Defined in:** `.claude/agents/template-reviewer.md`
+**Job:** Reviews a template as the buyer would get it. It has Bash, so the read-only mount is what stops edits (NM4).
+
+### MCP server and operation access
+
+| Operation | Server | Granted | Justification / Denial reason |
+|---|---|---|---|
+| write_entry | storage | NO | Not part of this role's job (least privilege). |
+| read_entry | storage | NO | Lessons are read only through retrieve, which applies the ceiling (NM5). |
+| list_entries | storage | NO | Lessons are read only through retrieve, which applies the ceiling (NM5). |
+| update_entry | storage | NO | Earlier lessons are not rewritten by agents (least privilege). |
+| delete_entry | storage | NO | No job in this repository deletes lessons (least privilege). |
+| retrieve | retrieval | NO | A review judges the shipped files as a buyer sees them, not through our notes (least privilege). |
+
+### Skill activation scope
+
+| Skill | Activation permitted | Reason if denied |
+|---|---|---|
+| run-tests | YES |  |
+| draft-delivery-note | NO | never writes buyer text. |
+
+### Data classification ceiling
+
+**Maximum level:** none
+
+### Autonomy level
+
+**Level:** low
+**Conditions for human checkpoint:** Findings are advice; the owner decides what to change.
+**Container permissions:** workspace read-only, memory omitted
+
+## Role: fixer
+
+**Version:** v1.0.0
+**Defined in:** `.claude/agents/template-fixer.md`
+**Job:** Edits one template in a session the owner steers.
+
+### MCP server and operation access
+
+| Operation | Server | Granted | Justification / Denial reason |
+|---|---|---|---|
+| write_entry | storage | NO | Not part of this role's job (least privilege). |
+| read_entry | storage | NO | Lessons are read only through retrieve, which applies the ceiling (NM5). |
+| list_entries | storage | NO | Lessons are read only through retrieve, which applies the ceiling (NM5). |
+| update_entry | storage | NO | Earlier lessons are not rewritten by agents (least privilege). |
+| delete_entry | storage | NO | No job in this repository deletes lessons (least privilege). |
+| retrieve | retrieval | NO | Its rules come from the session and the files (least privilege). |
+
+### Skill activation scope
+
+| Skill | Activation permitted | Reason if denied |
+|---|---|---|
+| run-tests | YES |  |
+| draft-delivery-note | NO | never writes buyer text. |
+
+### Data classification ceiling
+
+**Maximum level:** none
+
+### Autonomy level
+
+**Level:** medium
+**Conditions for human checkpoint:** Phase boundaries are set by the owner; no commit, push or install.
+**Container permissions:** workspace read-write, memory omitted
+
+## Role: delivery-note-writer
+
+**Version:** v1.0.0
+**Defined in:** `.claude/agents/delivery-note-writer.md`
+**Job:** Drafts the note a buyer receives with a delivery.
+
+### MCP server and operation access
+
+| Operation | Server | Granted | Justification / Denial reason |
+|---|---|---|---|
+| write_entry | storage | NO | Buyer text must not become project memory (least privilege; gigkit never stores buyer data). |
+| read_entry | storage | NO | Entries are internal and this role writes for buyers (NM5). |
+| list_entries | storage | NO | Titles of internal lessons are internal too (NM5). |
+| update_entry | storage | NO | Cannot rewrite lessons it must not read (NM5). |
+| delete_entry | storage | NO | No job needs it (least privilege). |
+| retrieve | retrieval | YES | May look up public how-to material only. |
+
+### Skill activation scope
+
+| Skill | Activation permitted | Reason if denied |
+|---|---|---|
+| run-tests | NO | it describes the tests that exist and never runs code (least privilege). |
+| draft-delivery-note | YES |  |
+
+### Data classification ceiling
+
+**Maximum level:** public
+
+### Autonomy level
+
+**Level:** low
+**Conditions for human checkpoint:** The owner approves the note before it is sent; the role cannot send anything.
+**Container permissions:** workspace read-only, memory omitted
